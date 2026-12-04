@@ -36,6 +36,11 @@ def test_shell_layout():
         assert sc.clock_var.get() != "--:--" or True
         assert sc.menubox is not None
         assert sc.content is not None
+        # nincs fekete konzolracs: a form vilagos, nincs Text grid
+        import tkinter as _tk
+        texts = [w for w in _walk(sc.root) if isinstance(w, _tk.Text)]
+        assert all(str(w.cget("bg")).lower() != "black" for w in texts)
+        assert str(sc.form.cget("bg")).lower() not in ("black",)
         # ablak kozepre igazitva (nem 0,0 sarok)
         sc.root.update_idletasks()
         assert sc.root.winfo_x() >= 0 and sc.root.winfo_y() >= 0

@@ -26,7 +26,7 @@ Az exe hordozható: a `.db` fájlokat az exe mellé (vagy a `HXBASE_DIR` mappáb
 
 ## GUIClipper
 
-Ugyanaz a nyelv és VM, rendes GUI-frontenddel (`hxbase/guiscreen.py`). A `.prg`-k változtatás nélkül futnak, minden koordináta az eredeti szerint értendő:
+Ugyanaz a nyelv és VM, rendes natív GUI-frontenddel (`hxbase/guiscreen.py`) — konzolrács nélkül. A `.prg`-k változtatás nélkül futnak, a `@ sor,oszlop` koordináták adják a világos form elrendezését:
 
 - rácsok: `80x25` (eredeti), `130x32` (kiterjesztett), `155x48` (extrém) — `--grid` kapcsolóval vagy `HXBASE_GRID` környezeti változóval,
 - `READ` = valódi űrlap a koordinátákon (beviteli mező, jelölődoboz, **lenyíló lista**, akciógombok + OK/Megse), `MENU` = bal oldali lista, `MSGBOX`/`WAIT`/`ACCEPT`/`INPUT` = keretbe ágyazott dialógus, `BROWSE` = görgethető táblázat (Treeview) `[+]` sor-részletezővel,

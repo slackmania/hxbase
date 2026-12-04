@@ -89,12 +89,12 @@ class GuiScreen(HeadlessScreen):
         self.content = tk.Frame(body, bg="#d8d8d8")
         self.content.pack(side="right", fill="both", expand=True, padx=(2, 4), pady=4)
 
-        # betumeret a racshoz
-        size = 11
-        self.font = tkfont.Font(family="Consolas", size=size)
-        if "Consolas" not in self.font.actual("family"):
-            self.font = tkfont.Font(family="Courier New", size=size)
-        while size > 6:
+        # betumeret a racshoz (standard GUI betutipus, koordinata-aranyos elhelyezes)
+        size = 10
+        self.font = tkfont.Font(family="Segoe UI", size=size)
+        if "Segoe UI" not in self.font.actual("family"):
+            self.font = tkfont.Font(family="Arial", size=size)
+        while size > 7:
             wpx = self.font.measure("M") * cols + 40
             hpx = self.font.metrics("linespace") * rows + 40
             try:
@@ -135,6 +135,8 @@ class GuiScreen(HeadlessScreen):
         self._read_state = None
         self._action_fn = None
         self._read_memvars = {}
+        self._say_items = {}  # (sor,oszlop) -> canvas text-id (feluliras, mint Clipperben)
+        self._say_order = []
         self._show("grid")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._center()
@@ -238,6 +240,8 @@ class GuiScreen(HeadlessScreen):
                 pass
         self._form_widgets = []
         self.pending_gets = []
+        self._say_items = {}
+        self._say_order = []
         try:
             self.form.delete("all")
         except Exception:
@@ -251,9 +255,26 @@ class GuiScreen(HeadlessScreen):
         try:
             from .screen import parse_color as _pc
             fg, _bg = _pc(color) if color else ("black", "white")
+            key = (int(row), int(col))
             x, y = self._cell_xy(int(row), int(col))
-            self.form.create_text(x, y, anchor="nw", text=str(text),
-                                  fill=_tkc(fg, "black"), font=self.font)
+            if key in self._say_items:
+                self.form.itemconfig(self._say_items[key], text=str(text),
+                                     fill=_tkc(fg, "black"))
+                if key in self._say_order:
+                    self._say_order.remove(key)
+                self._say_order.append(key)
+            else:
+                iid = self.form.create_text(x, y, anchor="nw", text=str(text),
+                                            fill=_tkc(fg, "black"), font=self.font,
+                                            tags=("saytext",))
+                self._say_items[key] = iid
+                self._say_order.append(key)
+                while len(self._say_order) > 2000:
+                    old = self._say_order.pop(0)
+                    try:
+                        self.form.delete(self._say_items.pop(old))
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -762,48 +783,32 @@ class GuiScreen(HeadlessScreen):
         except Exception:
             pass
 
-    # ---------- ACCEPT/INPUT ----------
+    # ---------- ACCEPT/INPUT: bekeres a keretben ----------
     def prompt_user(self, text):
-        mem = {"_V": ""}
-        entries = [{"kind": "get", "row": 0, "col": 0, "var": "_V", "picture": None}]
         if self._closed:
             return ""
-        if self._read_entries_inline(str(text or "Add meg:"), entries, mem):
-            self._to_grid()
-            return mem.get("_V", "")
-        self._to_grid()
-        return ""
-
-    def _read_entries_inline(self, title, entries, memvars):
-        """Egymezos bekeres a keretben (ACCEPT/INPUT)."""
         import tkinter as tk
-        if self._closed:
-            return False
-        focus = entries
-        snap = dict(memvars)
-        fr = self.form_frame
+        mem = {"_V": ""}
+        snap = dict(mem)
+        fr = self.msg_frame
         self._clear_frame(fr)
-        tk.Label(fr, text=title, font=("Arial", 10, "bold"),
+        tk.Label(fr, text=str(text or "Add meg:"), font=("Arial", 10, "bold"),
                  bg="#f0f0f0", fg="black").pack(pady=(10, 4))
-        vars_ = {}
-        for g in focus:
-            var = g.get("var")
-            row = tk.Frame(fr, bg="#f0f0f0")
-            row.pack(fill="x", padx=16, pady=4)
-            sv = tk.StringVar(self.root, value=str(memvars.get(var.upper(), "")))
-            ent = tk.Entry(row, textvariable=sv, font=self.font, width=30)
-            ent.pack(fill="x")
-            vars_[var.upper()] = sv
+        sv = tk.StringVar(self.root, value="")
+        ent = tk.Entry(fr, textvariable=sv, font=self.font, width=30)
+        ent.pack(padx=16, pady=4, fill="x")
+        try:
             ent.focus_set()
+        except Exception:
+            pass
         sig = tk.BooleanVar(self.root, value=False)
         res = {"ok": False}
 
         def _ok(_=None):
-            for k, sv in vars_.items():
-                try:
-                    memvars[k] = sv.get()
-                except Exception:
-                    pass
+            try:
+                mem["_V"] = sv.get()
+            except Exception:
+                pass
             res["ok"] = True
             try:
                 sig.set(True)
@@ -811,9 +816,6 @@ class GuiScreen(HeadlessScreen):
                 pass
 
         def _cancel(_=None):
-            for k in [k for k in memvars.keys() if k not in snap]:
-                del memvars[k]
-            memvars.update(snap)
             try:
                 sig.set(True)
             except Exception:
@@ -823,9 +825,9 @@ class GuiScreen(HeadlessScreen):
         btns.pack(pady=8)
         tk.Button(btns, text="OK (Enter)", command=_ok, font=self.font).pack(side="left", padx=6)
         tk.Button(btns, text="Megse (Esc)", command=_cancel, font=self.font).pack(side="left", padx=6)
-        self._show("form")
+        self._show("msg")
         binds = []
-        for w in fr.winfo_children():
+        for w in list(_walk(fr)):
             try:
                 binds.append((w, w.bind("<Return>", lambda e: _ok(), add="+"),
                               w.bind("<Escape>", lambda e: _cancel(), add="+")))
@@ -841,7 +843,8 @@ class GuiScreen(HeadlessScreen):
                     w.unbind(tag, bid)
                 except Exception:
                     pass
-        return res["ok"]
+        self._back()
+        return mem.get("_V", "") if res["ok"] else ""
 
     def close(self):
         if self._closed:
