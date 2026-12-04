@@ -244,6 +244,11 @@ if __name__ == "__main__":
     print(f"Fallback kesz: {port} (+ futtat.bat). Exe-hez: pip install pyinstaller, majd hxbase build.")
 
 
+def cmd_ide(args):
+    from .ide import main
+    main(getattr(args, "file", None))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hxbase", description="HxBase — xBase MVP futtato/fordito")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -272,6 +277,9 @@ def main(argv=None):
     b.add_argument("-o", default=None)
     b.add_argument("--windowed", action="store_true", help="terminal ablak nelkuli GUI exe (--noconsole)")
     b.set_defaults(fn=cmd_build)
+    g = sub.add_parser("ide", help="HxBase IDE (szerkeszto + sugo + kodkonyvtar)")
+    g.add_argument("file", nargs="?", default=None)
+    g.set_defaults(fn=cmd_ide)
     args = ap.parse_args(argv)
     args.fn(args)
 

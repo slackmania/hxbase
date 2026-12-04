@@ -45,5 +45,15 @@ dBaseIII/Clipper-érzés: procedurális, workarea-alapú, `USE/SKIP/REPLACE`, `@
 - `runpcode` ugyanazt a VM-et hajtja végre mint `run`.
 - `build` a p-kód JSON-t base64-ben a stub-VM-be ágyazza, mellé másolja a `hxbase` csomagot, majd PyInstaller `--onefile` csinál belőle `app.exe`-t.
 
-## 8. Nem-célok (MVP-n kívül)
+## 8. HxBase IDE (`python -m hxbase ide [fajl.prg]`)
+
+Teljes értékű szerkesztő, formázás nélkül:
+- megnyitás/mentés/másként, visszavonás, kivágás/másolás/beillesztés,
+- keresés (következő/előző), csere (egyszeri/összes), ugrás a szöveg elejére/végére, kijelölés-kezelés, Tab (2 szóköz) / Shift+Tab sor-behúzás, sorszámos margó, állapotsor (sor/oszlop),
+- **F1**: tartalomfüggő magyar súgó a kurzor alatti parancsról (`hxbase/help_hu.py`, ~70 parancs + szintaxis + példa), parancslista böngésző beszúrással,
+- **Ctrl+Space**: Lazarus-szerű kiegészítés (gépelésre szűkülő lista, Enter/Tab beszúr, Esc zár),
+- **kódkönyvtár** (`hxbase_library.json`): kijelölés mentése kódrészletként, beszúrás előnézettel, törlés; 12 beépített mintával indul,
+- **F9**: mentés + futtatás GUI-ban (külön folyamat), Build menü (konzolos / ablak nélküli exe) naplózott kimenettel.
+
+## 9. Nem-célok
 Nincs OOP, nincs öröklődés, nincs relációs `SET RELATION`, nincs report-generator, nincs tranzakció-nyelv (az `SQL "..."`-on át elérhető).
