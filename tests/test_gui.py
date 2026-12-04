@@ -81,26 +81,28 @@ def test_read_embedded_form():
     from hxbase.guiscreen import GuiScreen
     sc = GuiScreen("80x25")
     try:
-        sc.pending_gets = [
-            {"kind": "get", "row": 1, "col": 1, "var": "W_NEV", "picture": "@!"},
-            {"kind": "checkbox", "row": 2, "col": 1, "var": "W_HIR", "prompt": "Hirlevel"},
-            {"kind": "button", "row": 3, "col": 1, "label": "Mehet",
-             "action": {"t": "call", "name": "X", "args": []}},
-        ]
+        sc.get(1, 1, "W_NEV", "@!")
+        sc.checkbox(2, 1, "W_HIR", "Hirlevel")
+        sc.radio(3, 1, "W_FIZ", ["a", "b", "c"], "Fiz")
+        sc.button(4, 1, "Mehet", {"t": "call", "name": "X", "args": []})
         fired = []
         mem = {}
 
         def auto():
-            for w in _walk(sc.form_frame):
-                if isinstance(w, tk.Entry):
+            from tkinter import ttk as _ttk
+            for w in _walk(sc.form):
+                # FIGYELEM: ttk.Combobox a tk.Entry leszarmazottja -> elobb kell vizsgalni!
+                if isinstance(w, _ttk.Combobox):
+                    w.set("b")
+                elif isinstance(w, tk.Entry):
                     w.delete(0, "end")
                     w.insert(0, "anna")
                 elif isinstance(w, tk.Checkbutton):
                     w.invoke()
-            for w in _walk(sc.form_frame):
+            for w in _walk(sc.form):
                 if isinstance(w, tk.Button) and w.cget("text") == "Mehet":
                     w.invoke()
-            for w in _walk(sc.form_frame):
+            for w in _walk(sc.readbar):
                 if isinstance(w, tk.Button) and "OK" in str(w.cget("text")):
                     w.invoke()
                     return
@@ -110,7 +112,8 @@ def test_read_embedded_form():
         assert fired == [1]
         assert mem.get("W_NEV") == "ANNA", mem
         assert mem.get("W_HIR") is True, mem
-        assert _toplevels(sc.root) == []  # urlap a keretben volt, nem ablakban
+        assert mem.get("W_FIZ") == 2, mem
+        assert _toplevels(sc.root) == []  # minden a keretben volt, nem ablakban
     finally:
         try:
             sc.root.destroy()

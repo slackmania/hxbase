@@ -1,15 +1,11 @@
-"""HxBase GUIClipper hej: fix alkalmazaskeret, semmi arva ablak.
+"""HxBase standard GUI futtato: ugyanaz a nyelv, rendes natív widgetek.
 
-Szerkezet:
-  - felso sav: kozepre cim, alatta alahuzas, jobb sarokban ora:perc,
-  - bal oldalt: MINDIG lathato menu (fekete betuk, kek kijeloles),
-  - tole jobbra: az eppen aktiv KERET (racs / urlap / uzenet / lista /
-    tablazat). Minden tartalom keretben van, arva ablak nincs.
-  - ha egy tablazat tul szeles, soronkent [+] jel nyithat reszletezo
-    ablakot az adott sorrol (ez az egyetlen megengedett kulon ablak).
+@ sor,oszlop koordinatak maradvanytalanul ervenyesek: SAY = felirat,
+GET = beviteli mezo, CHECKBOX = jelolodoboz, RADIO = lenyilo lista,
+BUTTON = gomb. A TAB sorrend a letrehozasi sorrend. Nincs konzolracs.
+MENU = bal oldali lista, BROWSE = tablazat [+] reszletezovel.
 
 Racsmeretek: 80x25 (eredeti), 130x32 (kiterjesztett), 155x48 (extrem).
-A .prg-k valtoztatas nelkul futnak, koordinatak az eredeti szerint.
 """
 
 from .screen import HeadlessScreen
@@ -44,8 +40,14 @@ def _tkc(name, default):
     return _TK_COLORS.get(str(name or "").lower(), default)
 
 
+def _walk(w):
+    yield w
+    for c in w.winfo_children():
+        yield from _walk(c)
+
+
 class GuiScreen(HeadlessScreen):
-    """Tkinter alkalmazashej: fejlec + bal menu + jobb oldali aktiv keret."""
+    """Standard GUI hej: fejlec + bal menu + jobb oldali form-keret."""
 
     def __init__(self, grid="80x25", title="HxBase GuiClipper"):
         cols, rows = parse_grid(grid)
@@ -58,7 +60,7 @@ class GuiScreen(HeadlessScreen):
         self.root.title("GuiClipper")
         self.root.configure(bg="#d8d8d8")
 
-        # ---- felso sav: cim kozepen, ora jobb sarokban, alatta alahuzas ----
+        # ---- felso sav ----
         hdr = tk.Frame(self.root, bg="#e8e8e8")
         hdr.pack(side="top", fill="x")
         hdr.columnconfigure(0, weight=1)
@@ -72,7 +74,7 @@ class GuiScreen(HeadlessScreen):
                 bg="#e8e8e8", fg="black").grid(row=0, column=2, sticky="e", padx=10)
         tk.Frame(self.root, height=2, bg="gray").pack(side="top", fill="x")
 
-        # ---- also resz: bal menu + jobb tartalom ----
+        # ---- also resz ----
         body = tk.Frame(self.root, bg="#d8d8d8")
         body.pack(side="top", fill="both", expand=True)
         left = tk.Frame(body, bg="#d8d8d8")
@@ -87,14 +89,14 @@ class GuiScreen(HeadlessScreen):
         self.content = tk.Frame(body, bg="#d8d8d8")
         self.content.pack(side="right", fill="both", expand=True, padx=(2, 4), pady=4)
 
-        # ---- jobb oldali keretek (egyszerre egy latszik) ----
+        # betumeret a racshoz
         size = 11
         self.font = tkfont.Font(family="Consolas", size=size)
         if "Consolas" not in self.font.actual("family"):
             self.font = tkfont.Font(family="Courier New", size=size)
         while size > 6:
-            wpx = self.font.measure("M") * cols + 30
-            hpx = self.font.metrics("linespace") * rows + 30
+            wpx = self.font.measure("M") * cols + 40
+            hpx = self.font.metrics("linespace") * rows + 40
             try:
                 sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
             except Exception:
@@ -103,18 +105,36 @@ class GuiScreen(HeadlessScreen):
                 break
             size -= 1
             self.font.configure(size=size)
-        self.grid_text = tk.Text(self.content, width=cols, height=rows, bg="black",
-                                 fg="white", font=self.font, insertbackground="white",
-                                 wrap="none", state="disabled", borderwidth=2,
-                                 relief="groove", highlightthickness=0)
-        self.form_frame = tk.Frame(self.content, bg="#f0f0f0", borderwidth=2, relief="groove")
+        self._fw = self.font.measure("M")
+        self._fh = self.font.metrics("linespace")
+
+        # ---- jobb oldali keretek ----
+        self.grid_holder = tk.Frame(self.content, bg="#d8d8d8")
+        self.grid_holder.pack(side="top", fill="both", expand=True)
+        self.form = tk.Canvas(self.grid_holder, width=cols * self._fw, height=rows * self._fh,
+                              bg="white", highlightthickness=0)
+        xsb = tk.Scrollbar(self.grid_holder, orient="horizontal", command=self.form.xview)
+        ysb = tk.Scrollbar(self.grid_holder, orient="vertical", command=self.form.yview)
+        self.form.configure(xscrollcommand=xsb.set, yscrollcommand=ysb.set,
+                            scrollregion=(0, 0, cols * self._fw, rows * self._fh))
+        self.form.pack(side="top", fill="both", expand=True)
+        xsb.pack(side="bottom", fill="x")
+        ysb.pack(side="right", fill="y")
+        self.readbar = tk.Frame(self.content, bg="#d8d8d8")
+        tk.Button(self.readbar, text="OK (Enter)", command=self._read_ok,
+                  font=self.font).pack(side="left", padx=6, pady=4)
+        tk.Button(self.readbar, text="Megse (Esc)", command=self._read_cancel,
+                  font=self.font).pack(side="left", padx=6, pady=4)
         self.msg_frame = tk.Frame(self.content, bg="#f0f0f0", borderwidth=2, relief="groove")
         self.list_frame = tk.Frame(self.content, bg="#f0f0f0", borderwidth=2, relief="groove")
         self.browse_frame = tk.Frame(self.content, bg="#f0f0f0", borderwidth=2, relief="groove")
-        self._tags = set()
         self._stack = []
         self._current = None
         self._closed = False
+        self._form_widgets = []  # eldobhato widgetek CLEAR-nel
+        self._read_state = None
+        self._action_fn = None
+        self._read_memvars = {}
         self._show("grid")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._center()
@@ -155,9 +175,8 @@ class GuiScreen(HeadlessScreen):
             pass
 
     def _frames(self):
-        return {"grid": self.grid_text, "form": self.form_frame,
-                "msg": self.msg_frame, "list": self.list_frame,
-                "browse": self.browse_frame}
+        return {"grid": self.grid_holder, "msg": self.msg_frame,
+                "list": self.list_frame, "browse": self.browse_frame}
 
     def _show(self, name):
         frames = self._frames()
@@ -169,7 +188,7 @@ class GuiScreen(HeadlessScreen):
             self._stack.append(self._current)
         self._current = name
         try:
-            frames[name].pack(fill="both", expand=True)
+            frames[name].pack(side="top", fill="both", expand=True)
         except Exception:
             pass
 
@@ -182,7 +201,7 @@ class GuiScreen(HeadlessScreen):
                 pass
         self._current = self._stack.pop() if self._stack else "grid"
         try:
-            frames[self._current].pack(fill="both", expand=True)
+            frames[self._current].pack(side="top", fill="both", expand=True)
         except Exception:
             pass
 
@@ -195,7 +214,7 @@ class GuiScreen(HeadlessScreen):
         self._stack = []
         self._current = "grid"
         try:
-            self.grid_text.pack(fill="both", expand=True)
+            self.grid_holder.pack(side="top", fill="both", expand=True)
         except Exception:
             pass
 
@@ -206,216 +225,116 @@ class GuiScreen(HeadlessScreen):
             except Exception:
                 pass
 
-    # ---------- racs ----------
-    def _tag(self, fg, bg):
-        name = "c_%s_%s" % (fg, bg)
-        if name not in self._tags:
-            try:
-                self.grid_text.tag_config(name, foreground=_tkc(fg, "white"),
-                                           background=_tkc(bg, "black"))
-            except Exception:
-                pass
-            self._tags.add(name)
-        return name
+    def _cell_xy(self, row, col):
+        return col * self._fw + 2, row * self._fh + 2
 
-    def _refresh(self):
-        if self._closed:
-            return
-        try:
-            self.grid_text.configure(state="normal")
-            self.grid_text.delete("1.0", "end")
-            for r in range(self.rows):
-                for c in range(self.cols):
-                    fg, bg = self.colors[r][c]
-                    self.grid_text.insert("end", self.buf[r][c], self._tag(fg, bg))
-                if r < self.rows - 1:
-                    self.grid_text.insert("end", "\n")
-            self.grid_text.configure(state="disabled")
-            self.root.update_idletasks()
-        except Exception:
-            pass
-
+    # ---------- SAY / GET -> nativ widgetek ----------
     def clear(self):
         super().clear()
+        for w in self._form_widgets:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        self._form_widgets = []
+        self.pending_gets = []
+        try:
+            self.form.delete("all")
+        except Exception:
+            pass
         self._to_grid()
-        self._refresh()
 
     def say(self, row, col, text, color=None):
         super().say(row, col, text, color)
-        self._refresh()
+        if self._closed:
+            return
+        try:
+            from .screen import parse_color as _pc
+            fg, _bg = _pc(color) if color else ("black", "white")
+            x, y = self._cell_xy(int(row), int(col))
+            self.form.create_text(x, y, anchor="nw", text=str(text),
+                                  fill=_tkc(fg, "black"), font=self.font)
+        except Exception:
+            pass
 
-    # ---------- READ: beagyazott urlap-keret ----------
-    def _dialog_content(self, g, edits):
-        kind = g.get("kind", "get")
-        if kind == "get":
-            return "%s: [%s]" % (g["var"], str(edits.get(g["var"], ""))[:18])
-        if kind == "checkbox":
-            return "[%s] %s" % ("X" if edits.get(g["var"], False) else " ",
-                                g.get("prompt") or g["var"])
-        if kind == "radio":
-            opts = g.get("options") or []
-            try:
-                ch = int(edits.get(g["var"], 1) or 1)
-            except Exception:
-                ch = 1
-            cur = opts[ch - 1] if 1 <= ch <= len(opts) else "?"
-            return "%s: < %s >" % (g.get("title") or g["var"], cur)
-        return "[ %s ]" % g.get("label")
+    def _place(self, row, col, widget, width_chars=None):
+        x, y = self._cell_xy(int(row), int(col))
+        wid = self.form.create_window(x, y, anchor="nw", window=widget)
+        self._form_widgets.append(widget)
+        return wid
 
-    def _flush_read(self, focus, vars_, memvars):
-        for g in focus:
-            var = g.get("var")
-            if var is None or var.upper() not in vars_:
-                continue
-            kind2, v, pic = vars_[var.upper()]
-            try:
-                val = v.get()
-                if kind2 == "get":
-                    val = HeadlessScreen._apply_picture(val, pic)
-                memvars[var.upper()] = val
-            except Exception:
-                pass
-
-    def _paint_read(self, focus, memvars):
-        for g in focus:
-            kind = g.get("kind", "get")
-            var = g.get("var")
-            if kind == "get":
-                self.say(g["row"], g["col"], str(memvars.get(var.upper(), "")))
-            elif kind == "checkbox":
-                v = bool(memvars.get(var.upper(), False))
-                self.say(g["row"], g["col"],
-                         ("[X] " if v else "[ ] ") + str(g.get("prompt") or var))
-            elif kind == "radio":
-                opts = g.get("options") or []
-                try:
-                    ch = int(memvars.get(var.upper(), 1) or 1)
-                except Exception:
-                    ch = 1
-                cur = opts[ch - 1] if 1 <= ch <= len(opts) else "?"
-                self.say(g["row"], g["col"], "%s: < %s >" % (g.get("title") or var, cur))
-            elif kind == "button":
-                self.say(g["row"], g["col"], "[ %s ]" % g.get("label"))
-
-    def _read_entries(self, focus, memvars, action_fn, title):
-        """Kozos urlap-motor: beagyazott keret + OK/Megse. True = OK."""
+    def get(self, row, col, varname, picture=None):
+        super().get(row, col, varname, picture)
+        if self._closed:
+            return
         import tkinter as tk
-        snap = dict(memvars)
-        fr = self.form_frame
-        self._clear_frame(fr)
-        tk.Label(fr, text=title, font=("Arial", 10, "bold"),
-                 bg="#f0f0f0", fg="black").pack(pady=(6, 2))
-        vars_ = {}
-        bind_targets = []
-        first_entry = {"w": None}
-        for g in focus:
-            kind = g.get("kind", "get")
-            var = g.get("var")
-            if kind == "get":
-                row = tk.Frame(fr, bg="#f0f0f0")
-                row.pack(fill="x", padx=10, pady=2)
-                tk.Label(row, text="%s:" % var, bg="#f0f0f0", fg="black",
-                         font=self.font, width=12, anchor="w").pack(side="left")
-                sv = tk.StringVar(self.root, value=str(memvars.get(var.upper(), "")))
-                ent = tk.Entry(row, textvariable=sv, font=self.font, width=30)
-                ent.pack(side="left", padx=6)
-                vars_[var.upper()] = ("get", sv, g.get("picture"))
-                bind_targets.append(ent)
-                if first_entry["w"] is None:
-                    first_entry["w"] = ent
-            elif kind == "checkbox":
-                bv = tk.BooleanVar(self.root, value=bool(memvars.get(var.upper(), False)))
-                cb = tk.Checkbutton(fr, text=str(g.get("prompt") or var), variable=bv,
-                                    bg="#f0f0f0", fg="black", selectcolor="white",
-                                    font=self.font, anchor="w")
-                cb.pack(fill="x", padx=10, pady=2)
-                vars_[var.upper()] = ("checkbox", bv, None)
-                bind_targets.append(cb)
-            elif kind == "radio":
-                opts = g.get("options") or []
-                lf = tk.LabelFrame(fr, text=str(g.get("title") or var),
-                                   bg="#f0f0f0", fg="black", font=self.font)
-                lf.pack(fill="x", padx=10, pady=4)
-                iv = tk.IntVar(self.root, value=int(memvars.get(var.upper(), 1) or 1))
-                for i, o in enumerate(opts, 1):
-                    rb = tk.Radiobutton(lf, text=str(o), value=i, variable=iv,
-                                        bg="#f0f0f0", fg="black", selectcolor="white",
-                                        font=self.font, anchor="w")
-                    rb.pack(fill="x", padx=12)
-                    bind_targets.append(rb)
-                vars_[var.upper()] = ("radio", iv, None)
-            elif kind == "button":
-                act = g.get("action")
+        sv = tk.StringVar(self.root, value="")
+        ent = tk.Entry(self.form, textvariable=sv, font=self.font, width=20,
+                       state="disabled", disabledbackground="#eeeeee")
+        self._place(row, col, ent)
+        self.pending_gets[-1].update({"w": ent, "tkvar": sv})
 
-                def _fire(a=act):
-                    self._flush_read(focus, vars_, memvars)
-                    try:
-                        if action_fn is not None:
-                            action_fn(a)
-                    except Exception as e:
-                        memvars["ERROR"] = str(e)
-                    self._refresh()
+    def checkbox(self, row, col, varname, prompt=""):
+        super().checkbox(row, col, varname, prompt)
+        if self._closed:
+            return
+        import tkinter as tk
+        bv = tk.BooleanVar(self.root, value=False)
+        cb = tk.Checkbutton(self.form, text=str(prompt or varname), variable=bv,
+                            font=self.font, bg="white", selectcolor="white",
+                            state="disabled")
+        self._place(row, col, cb)
+        self.pending_gets[-1].update({"w": cb, "tkvar": bv})
 
-                btn = tk.Button(fr, text=str(g.get("label")), command=_fire, font=self.font)
-                btn.pack(padx=10, pady=3)
-                bind_targets.append(btn)
-        sig = tk.BooleanVar(self.root, value=False)
-        res = {"ok": False}
+    def radio(self, row, col, varname, options, title=""):
+        # lenyilo lista (Combobox) az opciokkal
+        super().radio(row, col, varname, options, title)
+        if self._closed:
+            return
+        import tkinter as tk
+        from tkinter import ttk as _ttk
+        sv = tk.StringVar(self.root, value="")
+        cbx = _ttk.Combobox(self.form, textvariable=sv, font=self.font, width=18,
+                            state="disabled", values=[str(o) for o in options or []])
+        lab = "%s:" % (title or varname)
+        x, y = self._cell_xy(int(row), int(col))
+        f = tk.Frame(self.form, bg="white")
+        tk.Label(f, text=lab, font=self.font, bg="white").pack(side="left")
+        cbx.pack(side="left")
+        self._place(row, col, f)
+        self.pending_gets[-1].update({"w": f, "tkvar": sv, "box": cbx})
 
-        def _ok(_=None):
-            self._flush_read(focus, vars_, memvars)
-            res["ok"] = True
+    def button(self, row, col, label, action):
+        super().button(row, col, label, action)
+        if self._closed:
+            return
+        import tkinter as tk
+        act = action
+
+        def _fire(a=act):
             try:
-                sig.set(True)
+                self._button_fire(a)
             except Exception:
                 pass
 
-        def _cancel(_=None):
-            for k in [k for k in memvars.keys() if k not in snap]:
-                del memvars[k]
-            memvars.update(snap)
-            res["ok"] = False
-            try:
-                sig.set(True)
-            except Exception:
-                pass
+        btn = tk.Button(self.form, text=str(label), command=_fire, font=self.font,
+                          state="disabled")
+        self._place(row, col, btn)
+        self.pending_gets[-1].update({"w": btn})
 
-        btns = tk.Frame(fr, bg="#f0f0f0")
-        btns.pack(pady=8)
-        okb = tk.Button(btns, text="OK (Enter)", command=_ok, font=self.font)
-        okb.pack(side="left", padx=6)
-        tk.Button(btns, text="Megse (Esc)", command=_cancel, font=self.font).pack(side="left", padx=6)
-        binds = []
-        for w in bind_targets + [fr]:
-            try:
-                b1 = w.bind("<Return>", lambda e: _ok(), add="+")
-                b2 = w.bind("<Escape>", lambda e: _cancel(), add="+")
-                binds.append((w, b1, b2))
-            except Exception:
-                pass
-        self._show("form")
+    def _button_fire(self, action):
+        if self._read_state is not None:
+            self._flush_entries()
         try:
-            if first_entry["w"] is not None:
-                first_entry["w"].focus_set()
-            elif focus and focus[0].get("kind", "get") == "button":
-                pass
-        except Exception:
-            pass
-        try:
-            self.root.wait_variable(sig)
-        except Exception:
-            pass
-        for w, b1, b2 in binds:
+            if callable(self._action_fn):
+                self._action_fn(action)
+        except Exception as e:
             try:
-                w.unbind("<Return>", b1)
+                self._read_memvars["ERROR"] = str(e)
             except Exception:
                 pass
-            try:
-                w.unbind("<Escape>", b2)
-            except Exception:
-                pass
-        return res["ok"]
 
+    # ---------- READ: beviteli fazis ----------
     def read(self, memvars, action_fn=None):
         entries = self.pending_gets
         self.pending_gets = []
@@ -423,12 +342,154 @@ class GuiScreen(HeadlessScreen):
             return
         if self._closed:
             return super().read(memvars, action_fn)
+        import tkinter as tk
         focus = [g for g in entries if g.get("kind", "get") in ("get", "checkbox", "radio", "button")]
-        if self._read_entries(focus, memvars, action_fn, "Adatbevitel"):
-            self._paint_read(focus, memvars)
+        snap = dict(memvars)
+        self._read_memvars = memvars
+        self._action_fn = action_fn
+        self._read_state = {"focus": focus, "snap": snap, "done": False,
+                            "sig": tk.BooleanVar(self.root, value=False)}
+        for g in focus:
+            w = g.get("w")
+            if w is None:
+                continue
+            kind = g.get("kind", "get")
+            var = g.get("var")
+            try:
+                if kind == "get":
+                    g["tkvar"].set(str(memvars.get(var.upper(), "")))
+                    w.configure(state="normal")
+                elif kind == "checkbox":
+                    g["tkvar"].set(bool(memvars.get(var.upper(), False)))
+                    w.configure(state="normal")
+                elif kind == "radio":
+                    opts = g.get("options") or []
+                    try:
+                        ch = int(memvars.get(var.upper(), 1) or 1)
+                    except Exception:
+                        ch = 1
+                    ch = max(1, min(ch, len(opts) or 1))
+                    g["tkvar"].set(opts[ch - 1] if opts else "")
+                    g.get("box").configure(state="readonly")
+                elif kind == "button":
+                    w.configure(state="normal")
+            except Exception:
+                pass
         self._to_grid()
+        try:
+            self.readbar.pack(side="bottom", fill="x")
+        except Exception:
+            pass
+        binds = []
+        for g in focus:
+            w = g.get("w")
+            if w is None:
+                continue
+            try:
+                if g.get("kind") == "button":
+                    continue
+                b1 = w.bind("<Return>", lambda e: self._read_ok(), add="+")
+                b2 = w.bind("<Escape>", lambda e: self._read_cancel(), add="+")
+                binds.append((w, b1, b2))
+                inner = g.get("box")
+                if inner is not None:
+                    c1 = inner.bind("<Return>", lambda e: self._read_ok(), add="+")
+                    c2 = inner.bind("<Escape>", lambda e: self._read_cancel(), add="+")
+                    binds.append((inner, c1, c2))
+            except Exception:
+                pass
+        self._read_state["binds"] = binds
+        try:
+            first = next(g["w"] for g in focus if g.get("w") is not None)
+            first.focus_set()
+        except Exception:
+            pass
+        try:
+            self.root.wait_variable(self._read_state["sig"])
+        except Exception:
+            pass
 
-    # ---------- MENU: bal oldali fix panel ----------
+    def _read_unbind(self):
+        st = self._read_state or {}
+        for w, b1, b2 in st.get("binds", []):
+            for tag, bid in (("<Return>", b1), ("<Escape>", b2)):
+                try:
+                    w.unbind(tag, bid)
+                except Exception:
+                    pass
+
+    def _flush_entries(self):
+        st = self._read_state
+        if not st:
+            return
+        memvars = self._read_memvars
+        for g in st["focus"]:
+            var = g.get("var")
+            kind = g.get("kind", "get")
+            if var is None or "tkvar" not in g:
+                continue
+            try:
+                if kind == "get":
+                    val = g["tkvar"].get()
+                    val = HeadlessScreen._apply_picture(val, g.get("picture"))
+                    memvars[var.upper()] = val
+                elif kind == "checkbox":
+                    memvars[var.upper()] = bool(g["tkvar"].get())
+                elif kind == "radio":
+                    opts = g.get("options") or []
+                    cur = g["tkvar"].get()
+                    memvars[var.upper()] = opts.index(cur) + 1 if cur in opts else 1
+            except Exception:
+                pass
+
+    def _read_ok(self):
+        st = self._read_state
+        if not st or st["done"]:
+            return
+        st["done"] = True
+        self._flush_entries()
+        self._read_close(save=True)
+
+    def _read_cancel(self):
+        st = self._read_state
+        if not st or st["done"]:
+            return
+        st["done"] = True
+        memvars = self._read_memvars
+        snap = st["snap"]
+        for k in [k for k in memvars.keys() if k not in snap]:
+            del memvars[k]
+        memvars.update(snap)
+        self._read_close(save=False)
+
+    def _read_close(self, save):
+        st = self._read_state
+        self._read_unbind()
+        for g in (st or {}).get("focus", []):
+            w = g.get("w")
+            if w is None:
+                continue
+            try:
+                kind = g.get("kind", "get")
+                if kind == "radio" and g.get("box") is not None:
+                    g["box"].configure(state="disabled")
+                elif kind in ("get", "checkbox", "button"):
+                    w.configure(state="disabled")
+            except Exception:
+                pass
+        try:
+            self.readbar.pack_forget()
+        except Exception:
+            pass
+        self._read_state = None
+        self._action_fn = None
+        self._read_memvars = None
+        try:
+            st["sig"].set(True)
+        except Exception:
+            pass
+
+    # ---------- MENU: bal oldali lista ----------
     def menu(self, title, options):
         self.menus.append((title, options))
         if self._closed or not options:
@@ -511,16 +572,15 @@ class GuiScreen(HeadlessScreen):
             pass
         return choice["v"]
 
-    # ---------- MSGBOX / WAIT: keretbe agyazott uzenet ----------
-    def _show_msg(self, text, title, with_ok=True):
+    # ---------- MSGBOX / WAIT ----------
+    def _show_msg(self, text, title):
         import tkinter as tk
         fr = self.msg_frame
         self._clear_frame(fr)
         tk.Label(fr, text=str(title), font=("Arial", 10, "bold"),
                  bg="#f0f0f0", fg="black").pack(pady=(10, 2))
-        lines = str(text).splitlines() or [""]
-        body = tk.Label(fr, text="\n".join(lines), font=self.font,
-                       bg="#f0f0f0", fg="black", justify="left")
+        body = tk.Label(fr, text="\n".join(str(text).splitlines() or [""]),
+                       font=self.font, bg="#f0f0f0", fg="black", justify="left")
         body.pack(padx=16, pady=6)
         sig = tk.BooleanVar(self.root, value=False)
 
@@ -530,8 +590,7 @@ class GuiScreen(HeadlessScreen):
             except Exception:
                 pass
 
-        if with_ok:
-            tk.Button(fr, text="OK (Enter)", command=_ok, font=self.font).pack(pady=8)
+        tk.Button(fr, text="OK (Enter)", command=_ok, font=self.font).pack(pady=8)
         self._show("msg")
         binds = []
         for w in (fr, body):
@@ -540,6 +599,10 @@ class GuiScreen(HeadlessScreen):
                               w.bind("<Escape>", lambda e: _ok(), add="+")))
             except Exception:
                 pass
+        try:
+            body.focus_set()
+        except Exception:
+            pass
         try:
             self.root.wait_variable(sig)
         except Exception:
@@ -550,22 +613,21 @@ class GuiScreen(HeadlessScreen):
                     w.unbind(tag, bid)
                 except Exception:
                     pass
+        self._back()
 
     def message(self, text, title=""):
         super().message(text, title)
         if self._closed:
             return
         self._show_msg(text, title or "HxBase")
-        self._back()
 
     def wait(self, msg=""):
         super().wait(msg)
         if self._closed:
             return
         self._show_msg(str(msg or "..."), "Varakozas")
-        self._back()
 
-    # ---------- LIST: olvashato keret ----------
+    # ---------- LIST ----------
     def list_lines(self, lines):
         HeadlessScreen.list_lines(self, lines)
         if self._closed:
@@ -600,7 +662,7 @@ class GuiScreen(HeadlessScreen):
             pass
         self._back()
 
-    # ---------- BROWSE: tablazat-keret + [+] reszletezo ----------
+    # ---------- BROWSE ----------
     def browse(self, alias, columns, rows, widths=None):
         super().browse(alias, columns, rows, widths)
         if self._closed:
@@ -615,7 +677,7 @@ class GuiScreen(HeadlessScreen):
         inner.pack(fill="both", expand=True, padx=10)
         cols = ["c%d" % i for i in range(len(columns))]
         need = sum(min((widths[i] if widths and i < len(widths) else 10), 40) * 8 + 16
-                     for i in range(len(columns)))
+                   for i in range(len(columns)))
         try:
             self.content.update_idletasks()
             visible = self.content.winfo_width() or 800
@@ -676,7 +738,7 @@ class GuiScreen(HeadlessScreen):
         self._back()
 
     def row_detail(self, alias, columns, values):
-        """Egy adatsor reszletezo ablaka (a keret [+] jele nyithatja)."""
+        """Egy adatsor reszletezo ablaka (a [+] jel nyithatja)."""
         import tkinter as tk
         win = tk.Toplevel(self.root)
         win.title("%s - sor" % alias)
@@ -706,14 +768,82 @@ class GuiScreen(HeadlessScreen):
         entries = [{"kind": "get", "row": 0, "col": 0, "var": "_V", "picture": None}]
         if self._closed:
             return ""
-        if self._read_entries(entries, mem, None, str(text or "Add meg:")):
+        if self._read_entries_inline(str(text or "Add meg:"), entries, mem):
             self._to_grid()
             return mem.get("_V", "")
         self._to_grid()
         return ""
 
+    def _read_entries_inline(self, title, entries, memvars):
+        """Egymezos bekeres a keretben (ACCEPT/INPUT)."""
+        import tkinter as tk
+        if self._closed:
+            return False
+        focus = entries
+        snap = dict(memvars)
+        fr = self.form_frame
+        self._clear_frame(fr)
+        tk.Label(fr, text=title, font=("Arial", 10, "bold"),
+                 bg="#f0f0f0", fg="black").pack(pady=(10, 4))
+        vars_ = {}
+        for g in focus:
+            var = g.get("var")
+            row = tk.Frame(fr, bg="#f0f0f0")
+            row.pack(fill="x", padx=16, pady=4)
+            sv = tk.StringVar(self.root, value=str(memvars.get(var.upper(), "")))
+            ent = tk.Entry(row, textvariable=sv, font=self.font, width=30)
+            ent.pack(fill="x")
+            vars_[var.upper()] = sv
+            ent.focus_set()
+        sig = tk.BooleanVar(self.root, value=False)
+        res = {"ok": False}
+
+        def _ok(_=None):
+            for k, sv in vars_.items():
+                try:
+                    memvars[k] = sv.get()
+                except Exception:
+                    pass
+            res["ok"] = True
+            try:
+                sig.set(True)
+            except Exception:
+                pass
+
+        def _cancel(_=None):
+            for k in [k for k in memvars.keys() if k not in snap]:
+                del memvars[k]
+            memvars.update(snap)
+            try:
+                sig.set(True)
+            except Exception:
+                pass
+
+        btns = tk.Frame(fr, bg="#f0f0f0")
+        btns.pack(pady=8)
+        tk.Button(btns, text="OK (Enter)", command=_ok, font=self.font).pack(side="left", padx=6)
+        tk.Button(btns, text="Megse (Esc)", command=_cancel, font=self.font).pack(side="left", padx=6)
+        self._show("form")
+        binds = []
+        for w in fr.winfo_children():
+            try:
+                binds.append((w, w.bind("<Return>", lambda e: _ok(), add="+"),
+                              w.bind("<Escape>", lambda e: _cancel(), add="+")))
+            except Exception:
+                pass
+        try:
+            self.root.wait_variable(sig)
+        except Exception:
+            pass
+        for w, b1, b2 in binds:
+            for tag, bid in (("<Return>", b1), ("<Escape>", b2)):
+                try:
+                    w.unbind(tag, bid)
+                except Exception:
+                    pass
+        return res["ok"]
+
     def close(self):
-        # program vege: ablak nyitva marad, amig a felhasznalo be nem zarja
         if self._closed:
             return
         try:
