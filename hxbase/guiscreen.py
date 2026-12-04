@@ -109,17 +109,29 @@ class GuiScreen(HeadlessScreen):
         self._fh = self.font.metrics("linespace")
 
         # ---- jobb oldali keretek ----
-        self.grid_holder = tk.Frame(self.content, bg="#d8d8d8")
-        self.grid_holder.pack(side="top", fill="both", expand=True)
-        self.form = tk.Canvas(self.grid_holder, width=cols * self._fw, height=rows * self._fh,
-                              bg="white", highlightthickness=0)
-        xsb = tk.Scrollbar(self.grid_holder, orient="horizontal", command=self.form.xview)
-        ysb = tk.Scrollbar(self.grid_holder, orient="vertical", command=self.form.yview)
-        self.form.configure(xscrollcommand=xsb.set, yscrollcommand=ysb.set,
-                            scrollregion=(0, 0, cols * self._fw, rows * self._fh))
+        # form: gorgetheto, folyo elrendezesu urlap (nincs abszolut pozicionalas)
+        self.form_holder = tk.Frame(self.content, bg="#d8d8d8")
+        self.form_holder.pack(side="top", fill="both", expand=True)
+        self.form = tk.Canvas(self.form_holder, bg="white", highlightthickness=0)
+        xsb = tk.Scrollbar(self.form_holder, orient="horizontal", command=self.form.xview)
+        ysb = tk.Scrollbar(self.form_holder, orient="vertical", command=self.form.yview)
+        self.form.configure(xscrollcommand=xsb.set, yscrollcommand=ysb.set)
+        self.form_inner = tk.Frame(self.form, bg="white")
+        self.form.create_window(0, 0, anchor="nw", window=self.form_inner)
         self.form.pack(side="top", fill="both", expand=True)
         xsb.pack(side="bottom", fill="x")
         ysb.pack(side="right", fill="y")
+        # naplo-mező (? es LIST kimenetnek)
+        self.memo_frame = tk.Frame(self.content, bg="#d8d8d8")
+        tk.Label(self.memo_frame, text="Kimenet", font=("Arial", 8),
+                 bg="#d8d8d8", fg="black", anchor="w").pack(side="top", fill="x")
+        self.memo = tk.Text(self.memo_frame, height=7, wrap="none",
+                            font=("Courier New", 9), bg="white", fg="black")
+        msy = tk.Scrollbar(self.memo_frame, orient="vertical", command=self.memo.yview)
+        self.memo.configure(yscrollcommand=msy.set, state="disabled")
+        self.memo.pack(side="left", fill="both", expand=True)
+        msy.pack(side="right", fill="y")
+        self.memo_frame.pack(side="bottom", fill="x")
         self.readbar = tk.Frame(self.content, bg="#d8d8d8")
         tk.Button(self.readbar, text="OK (Enter)", command=self._read_ok,
                   font=self.font).pack(side="left", padx=6, pady=4)
@@ -132,11 +144,11 @@ class GuiScreen(HeadlessScreen):
         self._current = None
         self._closed = False
         self._form_widgets = []  # eldobhato widgetek CLEAR-nel
+        self._form_entries = []  # GET/CHECKBOX/RADIO/BUTTON definiciok (rebuildhez)
+        self._flow_labels = []  # rebuildnel torlendo cimkek
         self._read_state = None
         self._action_fn = None
         self._read_memvars = {}
-        self._say_items = {}  # (sor,oszlop) -> canvas text-id (feluliras, mint Clipperben)
-        self._say_order = []
         self._show("grid")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._center()
@@ -177,7 +189,7 @@ class GuiScreen(HeadlessScreen):
             pass
 
     def _frames(self):
-        return {"grid": self.grid_holder, "msg": self.msg_frame,
+        return {"grid": self.form_holder, "msg": self.msg_frame,
                 "list": self.list_frame, "browse": self.browse_frame}
 
     def _show(self, name):
@@ -216,7 +228,7 @@ class GuiScreen(HeadlessScreen):
         self._stack = []
         self._current = "grid"
         try:
-            self.grid_holder.pack(side="top", fill="both", expand=True)
+            self.form_holder.pack(side="top", fill="both", expand=True)
         except Exception:
             pass
 
@@ -227,10 +239,7 @@ class GuiScreen(HeadlessScreen):
             except Exception:
                 pass
 
-    def _cell_xy(self, row, col):
-        return col * self._fw + 2, row * self._fh + 2
-
-    # ---------- SAY / GET -> nativ widgetek ----------
+    # ---------- SAY / GET -> folyo nativ form ----------
     def clear(self):
         super().clear()
         for w in self._form_widgets:
@@ -240,49 +249,101 @@ class GuiScreen(HeadlessScreen):
                 pass
         self._form_widgets = []
         self.pending_gets = []
-        self._say_items = {}
-        self._say_order = []
-        try:
-            self.form.delete("all")
-        except Exception:
-            pass
+        self._form_entries = []
         self._to_grid()
+        self._rebuild_form()
 
     def say(self, row, col, text, color=None):
         super().say(row, col, text, color)
         if self._closed:
             return
+        self._rebuild_form()
+
+    def _rebuild_form(self):
+        """Folyó form felépítése: SAY-sorok cimkekent, GET-sorok mezo+cimke."""
+        if self._closed:
+            return
         try:
-            from .screen import parse_color as _pc
-            fg, _bg = _pc(color) if color else ("black", "white")
-            key = (int(row), int(col))
-            x, y = self._cell_xy(int(row), int(col))
-            if key in self._say_items:
-                self.form.itemconfig(self._say_items[key], text=str(text),
-                                     fill=_tkc(fg, "black"))
-                if key in self._say_order:
-                    self._say_order.remove(key)
-                self._say_order.append(key)
-            else:
-                iid = self.form.create_text(x, y, anchor="nw", text=str(text),
-                                            fill=_tkc(fg, "black"), font=self.font,
-                                            tags=("saytext",))
-                self._say_items[key] = iid
-                self._say_order.append(key)
-                while len(self._say_order) > 2000:
-                    old = self._say_order.pop(0)
-                    try:
-                        self.form.delete(self._say_items.pop(old))
-                    except Exception:
-                        pass
+            for w in self._flow_labels:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        self._flow_labels = []
+        try:
+            for w in list(self.form_inner.winfo_children()):
+                try:
+                    w.grid_forget()
+                except Exception:
+                    pass
+            by_row = {}
+            for g in self._form_entries:
+                by_row.setdefault(int(g.get("row", 0)), []).append(g)
+            vrow = 0
+            for r in range(self.rows):
+                line = "".join(self.buf[r]).rstrip()
+                items = sorted(by_row.get(r, []), key=lambda g: int(g.get("col", 0)))
+                if not line.strip() and not items:
+                    continue
+                c = 0
+                pos = 0
+                for g in items:
+                    cc = int(g.get("col", 0))
+                    lab = line[pos:cc].strip()
+                    if lab:
+                        w = self._tk.Label(self.form_inner, text=lab, font=self.font,
+                                         bg="white", fg=self._labelfg(r, pos, cc), anchor="w")
+                        w.grid(row=vrow, column=c, sticky="w", padx=(0 if c else 6, 4), pady=2)
+                        self._flow_labels.append(w)
+                        c += 1
+                    wdt = g.get("w")
+                    if wdt is not None:
+                        try:
+                            wdt.grid(row=vrow, column=c, sticky="w", padx=2, pady=2)
+                        except Exception:
+                            pass
+                    c += 1
+                    pos = cc + self._guess_width(g)
+                tail = line[pos:].strip()
+                if tail:
+                    w = self._tk.Label(self.form_inner, text=tail, font=self.font,
+                                       bg="white", fg=self._labelfg(r, pos, len(line)), anchor="w")
+                    w.grid(row=vrow, column=c, sticky="w", padx=2, pady=2)
+                    self._flow_labels.append(w)
+                vrow += 1
+            try:
+                self.form_inner.update_idletasks()
+                self.form.configure(scrollregion=self.form.bbox("all"))
+            except Exception:
+                pass
         except Exception:
             pass
 
-    def _place(self, row, col, widget, width_chars=None):
-        x, y = self._cell_xy(int(row), int(col))
-        wid = self.form.create_window(x, y, anchor="nw", window=widget)
-        self._form_widgets.append(widget)
-        return wid
+    def _labelfg(self, r, a, b):
+        try:
+            row = self.colors[r]
+            lo = max(0, a)
+            hi = min(len(row), max(a + 1, b))
+            for i in range(lo, hi):
+                fg = row[i][0]
+                if str(fg).lower() not in ("white", "", "nincs"):
+                    return _tkc(fg, "black")
+        except Exception:
+            pass
+        return "black"
+
+    @staticmethod
+    def _guess_width(g):
+        kind = g.get("kind", "get")
+        if kind == "get":
+            return 20
+        if kind == "checkbox":
+            return max(6, len(str(g.get("prompt") or g.get("var") or "")))
+        if kind == "radio":
+            return 30
+        return max(8, len(str(g.get("label") or "")) + 4)
 
     def get(self, row, col, varname, picture=None):
         super().get(row, col, varname, picture)
@@ -290,10 +351,12 @@ class GuiScreen(HeadlessScreen):
             return
         import tkinter as tk
         sv = tk.StringVar(self.root, value="")
-        ent = tk.Entry(self.form, textvariable=sv, font=self.font, width=20,
-                       state="disabled", disabledbackground="#eeeeee")
-        self._place(row, col, ent)
+        ent = tk.Entry(self.form_inner, textvariable=sv, font=self.font, width=20,
+                       state="disabled", disabledbackground="#eeeeee", disabledforeground="black")
+        self._form_widgets.append(ent)
+        self._form_entries.append(self.pending_gets[-1])
         self.pending_gets[-1].update({"w": ent, "tkvar": sv})
+        self._rebuild_form()
 
     def checkbox(self, row, col, varname, prompt=""):
         super().checkbox(row, col, varname, prompt)
@@ -301,11 +364,13 @@ class GuiScreen(HeadlessScreen):
             return
         import tkinter as tk
         bv = tk.BooleanVar(self.root, value=False)
-        cb = tk.Checkbutton(self.form, text=str(prompt or varname), variable=bv,
+        cb = tk.Checkbutton(self.form_inner, text=str(prompt or varname), variable=bv,
                             font=self.font, bg="white", selectcolor="white",
                             state="disabled")
-        self._place(row, col, cb)
+        self._form_widgets.append(cb)
+        self._form_entries.append(self.pending_gets[-1])
         self.pending_gets[-1].update({"w": cb, "tkvar": bv})
+        self._rebuild_form()
 
     def radio(self, row, col, varname, options, title=""):
         # lenyilo lista (Combobox) az opciokkal
@@ -315,15 +380,16 @@ class GuiScreen(HeadlessScreen):
         import tkinter as tk
         from tkinter import ttk as _ttk
         sv = tk.StringVar(self.root, value="")
-        cbx = _ttk.Combobox(self.form, textvariable=sv, font=self.font, width=18,
-                            state="disabled", values=[str(o) for o in options or []])
         lab = "%s:" % (title or varname)
-        x, y = self._cell_xy(int(row), int(col))
-        f = tk.Frame(self.form, bg="white")
+        f = tk.Frame(self.form_inner, bg="white")
         tk.Label(f, text=lab, font=self.font, bg="white").pack(side="left")
+        cbx = _ttk.Combobox(f, textvariable=sv, font=self.font, width=18,
+                            state="disabled", values=[str(o) for o in options or []])
         cbx.pack(side="left")
-        self._place(row, col, f)
+        self._form_widgets.append(f)
+        self._form_entries.append(self.pending_gets[-1])
         self.pending_gets[-1].update({"w": f, "tkvar": sv, "box": cbx})
+        self._rebuild_form()
 
     def button(self, row, col, label, action):
         super().button(row, col, label, action)
@@ -338,10 +404,12 @@ class GuiScreen(HeadlessScreen):
             except Exception:
                 pass
 
-        btn = tk.Button(self.form, text=str(label), command=_fire, font=self.font,
+        btn = tk.Button(self.form_inner, text=str(label), command=_fire, font=self.font,
                           state="disabled")
-        self._place(row, col, btn)
+        self._form_widgets.append(btn)
+        self._form_entries.append(self.pending_gets[-1])
         self.pending_gets[-1].update({"w": btn})
+        self._rebuild_form()
 
     def _button_fire(self, action):
         if self._read_state is not None:
